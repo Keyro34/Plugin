@@ -10436,8 +10436,14 @@
             element.stream = items[0].file;
             element.qualitys = quality;
             call(element);
-          } else error();
+          } else {
+            var dbg = '';
+            try { dbg = json && typeof json === 'object' ? 'keys: ' + Object.keys(json).join(',') + ' | ' + JSON.stringify(json).slice(0, 160) : String(json).slice(0, 160); } catch (e) { dbg = 'parse err'; }
+            Lampa.Noty.show('CDNVideoHub v2: нет ссылок. ' + dbg, {time: 15000});
+            error();
+          }
         }, function (a, c) {
+          Lampa.Noty.show('CDNVideoHub v2: запрос не прошёл, status=' + (a && a.status) + ' ' + (a && a.statusText || '') + ' ' + ((a && a.responseText) ? a.responseText.slice(0, 120) : ''), {time: 15000});
           console.log('[cdnvideohub] video request failed:', a && a.status, a && a.statusText, a && a.responseText && a.responseText.slice(0, 500));
           error();
         });
