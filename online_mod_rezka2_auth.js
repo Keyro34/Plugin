@@ -2050,7 +2050,7 @@
       var prox = Lampa.Platform.is('android') ? component.proxy('rezka2') : false;
       // ВАЖНО: Utils.rezka2Mirror() возвращает неправильный адрес rc.bwa.ad
       // Используем прямой хост rezka.ag
-      var host = 'https://hdrezka.sh';
+      var host = 'https://rezka.ag';
       var ref = host + '/';
       var logged_in = !(prox || Lampa.Platform.is('android'));
       var user_agent = Utils.baseUserAgent();
@@ -2095,58 +2095,7 @@
       };
       var error_message = '';
 
-      var anubis_shown = 0;
-
-      // Открывает сайт для прохождения проверки Anubis. Пробует доступные способы по очереди.
-      function openVerifyBrowser(url) {
-        try {
-          // 1) Встроенный браузер/открытие ссылки в приложении Lampa на Android (если есть в этой сборке)
-          if (typeof AndroidJS !== 'undefined') {
-            if (typeof AndroidJS.openUrl === 'function') return AndroidJS.openUrl(url);
-            if (typeof AndroidJS.openBrowser === 'function') return AndroidJS.openBrowser(url);
-          }
-        } catch (e) {}
-
-        // 2) Обычное открытие во внешнем браузере
-        window.open(url, '_blank');
-      }
-
-      function showAnubisDialog() {
-        if (Date.now() - anubis_shown < 15000) return;
-        anubis_shown = Date.now();
-        try {
-          var prev = Lampa.Controller.enabled().name;
-          Lampa.Select.show({
-            title: 'HDrezka: проверка Anubis',
-            items: [{ title: 'Открыть ' + host + ' в браузере', open: true }, { title: 'Вставить cookie (Anubis + вход)', paste: true }, { title: 'Повторить поиск', retry: true }],
-            onSelect: function (a) {
-              if (a.paste) {
-                Lampa.Input.edit({ free: true, title: 'Cookie для HDrezka', nosave: true, value: Lampa.Storage.get('online_mod_rezka2_cookie', '') + '' }, function (v) {
-                  if (typeof v === 'string') Lampa.Storage.set('online_mod_rezka2_cookie', v.trim());
-                  anubis_shown = 0;
-                  setTimeout(showAnubisDialog, 300);
-                });
-              } else if (a.open) {
-                openVerifyBrowser(host + '/');
-                anubis_shown = 0;
-                setTimeout(showAnubisDialog, 500);
-              } else {
-                Lampa.Controller.toggle(prev);
-                Lampa.Activity.replace();
-              }
-            },
-            onBack: function () { Lampa.Controller.toggle(prev); }
-          });
-        } catch (e) {}
-      }
-
       function checkErrorForm(str) {
-        if (/anubis|techaro|making sure you.re not a bot/i.test(str) || str.indexOf('\u041f\u0440\u043e\u0432\u0435\u0440\u044f\u0435\u043c, \u0447\u0442\u043e \u0432\u044b \u043d\u0435 \u0431\u043e\u0442') !== -1) {
-          error_message = '\u0421\u0430\u0439\u0442 \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0443 Anubis: cookie \u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442 \u0438\u043b\u0438 \u0443\u0441\u0442\u0430\u0440\u0435\u043b\u0430, \u043d\u0435 \u0441\u043e\u0432\u043f\u0430\u0434\u0430\u0435\u0442 \u0434\u043e\u043c\u0435\u043d, User-Agent \u0438\u043b\u0438 IP. \u041e\u0431\u043d\u043e\u0432\u0438\u0442\u0435 cookie \u0432 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0430\u0445 HDrezka (\u0434\u043e\u043c\u0435\u043d: ' + host + ')';
-          showAnubisDialog();
-          return;
-        }
-
         var login_form = str.match(/<form id="check-form" class="check-form" method="post" action="\/ajax\/login\/">/);
 
         if (login_form) {
@@ -10460,26 +10409,36 @@
         network.clear();
         network.timeout(10000);
         network["native"](component.proxyLink(url, prox), function (json) {
-          if (json && json.sources) {
-            var file = '',
-                quality = false;
-            var items = extractItems(json.sources);
+          console.log('[cdnvideohub] video response:', JSON.stringify(json).slice(0, 2000));
 
-            if (items && items.length) {
-              file = items[0].file;
-              quality = {};
-              items.forEach(function (item) {
-                quality[item.label] = item.file;
+          // sources может лежать на верхнем уровне или внутри data/video
+          var src = (json && (json.sources || (json.data && json.data.sources) || (json.video && json.video.sources))) || null;
+          var items = extractItems(src);
+
+          // запасной вариант: найти любые ссылки m3u8/mp4 в ответе
+          if (!items.length && json) {
+            var found = JSON.stringify(json).match(/https?:\\?\/\\?\/[^"\\]+\.(?:m3u8|mp4)[^"\\]*/g) || [];
+            found.forEach(function (u) {
+              u = u.replace(/\\\//g, '/');
+              items.push({
+                label: /m3u8/.test(u) ? 'HLS' : 'auto',
+                quality: NaN,
+                file: component.fixLinkProtocol(u, prefer_http, true)
               });
-            }
+            });
+          }
 
-            if (file) {
-              element.stream = file;
-              element.qualitys = quality;
-              call(element);
-            } else error();
+          if (items.length) {
+            var quality = {};
+            items.forEach(function (item) {
+              quality[item.label] = item.file;
+            });
+            element.stream = items[0].file;
+            element.qualitys = quality;
+            call(element);
           } else error();
         }, function (a, c) {
+          console.log('[cdnvideohub] video request failed:', a && a.status, a && a.statusText, a && a.responseText && a.responseText.slice(0, 500));
           error();
         });
       }
