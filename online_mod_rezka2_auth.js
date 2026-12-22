@@ -291,6 +291,7 @@
         if (name === 'animelib') return proxy_secret;
         if (name === 'kodik') return user_proxy1;
         if (name === 'kinopub') return user_proxy2;
+        if (name === 'cdnvideohub') return user_proxy1;
       }
 
       return '';
@@ -10406,12 +10407,23 @@
         if (element.stream) return call(element);
         if (!element.data_id) return error();
         var url = embed + 'video/' + element.data_id;
-        network.clear();
-        network.timeout(10000);
-        network["native"](component.proxyLink(url, prox), function (json) {
-          console.log('[cdnvideohub] video response:', JSON.stringify(json).slice(0, 2000));
 
-          // sources может лежать на верхнем уровне или внутри data/video
+        // API отдаёт 403 на браузерные User-Agent/Origin, поэтому пробуем "небраузерные" варианты
+        var attempts = [];
+        var fallback_prox = Utils.proxy('cookie');
+        var uas = ['curl/8.7.1', 'okhttp/3.10.0'];
+        uas.forEach(function (ua) {
+          attempts.push({ proxy: prox, ua: ua });
+        });
+        if (!prox && fallback_prox) {
+          uas.forEach(function (ua) {
+            attempts.push({ proxy: fallback_prox, ua: ua });
+          });
+        }
+
+        var last_info = '';
+
+        function parseSources(json) {
           var src = (json && (json.sources || (json.data && json.data.sources) || (json.video && json.video.sources))) || null;
           var items = extractItems(src);
 
@@ -10428,25 +10440,48 @@
             });
           }
 
-          if (items.length) {
-            var quality = {};
-            items.forEach(function (item) {
-              quality[item.label] = item.file;
-            });
-            element.stream = items[0].file;
-            element.qualitys = quality;
-            call(element);
-          } else {
-            var dbg = '';
-            try { dbg = json && typeof json === 'object' ? 'keys: ' + Object.keys(json).join(',') + ' | ' + JSON.stringify(json).slice(0, 160) : String(json).slice(0, 160); } catch (e) { dbg = 'parse err'; }
-            Lampa.Noty.show('CDNVideoHub v2: нет ссылок. ' + dbg, {time: 15000});
-            error();
+          return items;
+        }
+
+        function tryAttempt(i) {
+          if (i >= attempts.length) {
+            Lampa.Noty.show('CDNVideoHub v3: ' + (last_info || 'нет ссылок'), { time: 15000 });
+            return error();
           }
-        }, function (a, c) {
-          Lampa.Noty.show('CDNVideoHub v2: запрос не прошёл, status=' + (a && a.status) + ' ' + (a && a.statusText || '') + ' ' + ((a && a.responseText) ? a.responseText.slice(0, 120) : ''), {time: 15000});
-          console.log('[cdnvideohub] video request failed:', a && a.status, a && a.statusText, a && a.responseText && a.responseText.slice(0, 500));
-          error();
-        });
+
+          var at = attempts[i];
+          var headers = Lampa.Platform.is('android') || Lampa.Platform.is('tizen') || Lampa.Platform.is('webos') || window.require ? { 'User-Agent': at.ua } : {};
+          var prox_enc = at.proxy ? 'param/User-Agent=' + encodeURIComponent(at.ua) + '/' : '';
+          network.clear();
+          network.timeout(10000);
+          network["native"](component.proxyLink(url, at.proxy, prox_enc, 'enc'), function (json) {
+            console.log('[cdnvideohub] video response (try ' + i + ', ' + at.ua + (at.proxy ? ', proxy' : '') + '):', JSON.stringify(json).slice(0, 2000));
+            var items = parseSources(json);
+
+            if (items.length) {
+              var quality = {};
+              items.forEach(function (item) {
+                quality[item.label] = item.file;
+              });
+              element.stream = items[0].file;
+              element.qualitys = quality;
+              call(element);
+            } else {
+              try {
+                last_info = 'нет ссылок. ' + (json && typeof json === 'object' ? 'keys: ' + Object.keys(json).join(',') + ' | ' + JSON.stringify(json).slice(0, 160) : String(json).slice(0, 160));
+              } catch (e) {
+                last_info = 'нет ссылок';
+              }
+              tryAttempt(i + 1);
+            }
+          }, function (a, c) {
+            last_info = 'status=' + (a && a.status) + ' ' + (a && a.statusText || '') + ' ' + (a && a.responseText ? a.responseText.slice(0, 100) : '') + (at.proxy ? ' (proxy)' : '');
+            console.log('[cdnvideohub] video request failed (try ' + i + ', ' + at.ua + '):', last_info);
+            tryAttempt(i + 1);
+          }, false, { headers: headers });
+        }
+
+        tryAttempt(0);
       }
       /**
        * Показать файлы
