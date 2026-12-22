@@ -2047,7 +2047,7 @@
       var prefer_mp4 = Lampa.Storage.field('online_mod_prefer_mp4') === true;
       var proxy_mirror = Lampa.Storage.field('online_mod_proxy_rezka2_mirror') === true;
       // На ПК отключаем proxy - используем rezka.ag напрямую (БЕЗ зеркал!)
-      var prox = Lampa.Platform.is('android') ? component.proxy('rezka2') : false;
+      var prox = component.proxy('rezka2');
       // ВАЖНО: Utils.rezka2Mirror() возвращает неправильный адрес rc.bwa.ad
       // Используем прямой хост rezka.ag
       var host = 'https://rezka.ag';
