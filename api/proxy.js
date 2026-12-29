@@ -7,6 +7,7 @@ export const config = {
   regions: ['arn1']
 };
 
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
 const QUALITY_ORDER = ['1080p Ultra', '1080p', '720p', '480p', '360p'];
 const TRASH_LIST = ['$$!!@$$@^!@#$$@', '@@@@@!##!^^^', '####^!!##!@@', '^^^!@##!!##', '$$#!!@#!@##'];
 const CACHE_TTL_MS = 15 * 60 * 1000;
@@ -212,7 +213,7 @@ async function resolveContainerStream(meta, forceRefresh) {
   const res = await fetch(ajaxUrl, {
     method: 'POST',
     headers: {
-      'User-Agent': 'Lampa/1.0',
+      'User-Agent': USER_AGENT,
       'Accept': '*/*',
       'Accept-Language': 'ru-RU,ru;q=0.9',
       'Referer': mirrorUrl.origin + '/',
@@ -290,14 +291,15 @@ function rewriteM3u8(text, baseUrl, originBase, meta) {
   return out.join('\n');
 }
 
-function buildUpstreamHeaders(parsedUrl, rangeHeader) {
+function buildUpstreamHeaders(parsedUrl, rangeHeader, incomingCookie) {
   const h = new Headers({
-    'User-Agent': 'Lampa/1.0',
+    'User-Agent': USER_AGENT,
     'Accept': '*/*',
     'Accept-Language': 'ru-RU,ru;q=0.9',
     'Referer': parsedUrl.origin + '/',
     'Origin': parsedUrl.origin
   });
+  if (incomingCookie) h.set('Cookie', incomingCookie);
   if (rangeHeader) h.set('Range', rangeHeader);
   return h;
 }
@@ -323,7 +325,7 @@ async function handleAtomicPlay(req, reqUrl, originBase) {
     let m3u8Parsed = new URL(entry.m3u8Url);
     let upstream = await fetch(m3u8Parsed.toString(), {
       method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-      headers: buildUpstreamHeaders(m3u8Parsed, null),
+      headers: buildUpstreamHeaders(m3u8Parsed, null, req.headers.get('cookie')),
       redirect: 'follow'
     });
 
@@ -333,7 +335,7 @@ async function handleAtomicPlay(req, reqUrl, originBase) {
       m3u8Parsed = new URL(entry.m3u8Url);
       upstream = await fetch(m3u8Parsed.toString(), {
         method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-        headers: buildUpstreamHeaders(m3u8Parsed, null),
+        headers: buildUpstreamHeaders(m3u8Parsed, null, req.headers.get('cookie')),
         redirect: 'follow'
       });
     }
@@ -372,7 +374,10 @@ async function handleAtomicPlay(req, reqUrl, originBase) {
 
 export default async function handler(req) {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: makeCorsHeaders() });
+    const acrh = req.headers.get('access-control-request-headers');
+    const h = makeCorsHeaders();
+    if (acrh) h.set('Access-Control-Allow-Headers', acrh);
+    return new Response(null, { status: 204, headers: h });
   }
 
   if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
@@ -427,6 +432,7 @@ export default async function handler(req) {
   const meta = readMeta(reqUrl.searchParams);
   const hasSelfHeal = !!(meta.id && meta.tr && (meta.seg || reqUrl.pathname.indexOf('/api/hls/video.mp4') !== -1));
   const rangeHeader = (req.method === 'GET' || req.method === 'HEAD') ? req.headers.get('range') : null;
+  const incomingCookie = req.headers.get('cookie');
 
   // If THIS container already cached a fresh IP-bound base URL for this stream, use it directly!
   let effectiveParsed = parsed;
@@ -445,7 +451,7 @@ export default async function handler(req) {
     }
   }
 
-  const upstreamHeaders = buildUpstreamHeaders(effectiveParsed, rangeHeader);
+  const upstreamHeaders = buildUpstreamHeaders(effectiveParsed, rangeHeader, incomingCookie);
   const fetchInit = {
     method: req.method,
     headers: upstreamHeaders,
@@ -471,7 +477,7 @@ export default async function handler(req) {
         if (meta.seg && fresh.m3u8Url) {
           const m3u8Res = await fetch(fresh.m3u8Url, {
             method: 'GET',
-            headers: buildUpstreamHeaders(new URL(fresh.m3u8Url), null),
+            headers: buildUpstreamHeaders(new URL(fresh.m3u8Url), null, incomingCookie),
             redirect: 'follow'
           });
           const resolvedBase = m3u8Res.url || fresh.m3u8Url;
@@ -485,7 +491,7 @@ export default async function handler(req) {
           const healedParsed = new URL(healedUrl);
           upstream = await fetch(healedParsed.toString(), {
             method: req.method,
-            headers: buildUpstreamHeaders(healedParsed, rangeHeader),
+            headers: buildUpstreamHeaders(healedParsed, rangeHeader, incomingCookie),
             redirect: 'follow'
           });
           effectiveParsed = healedParsed;
