@@ -1,13 +1,11 @@
 // Vercel CORS & Self-Healing Streaming HLS/MP4 Proxy for Lampa Rezka.ag plugin
-// Pinned to arn1 (Stockholm) to bypass HDRezka geo-blocks and browser CORS.
-// Automatically heals IP-bound stream.voidboost.one 403/404s across container rotations.
+// + Anubis PoW solver
 
 export const config = {
   runtime: 'edge',
   regions: ['arn1']
 };
 
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
 const QUALITY_ORDER = ['1080p Ultra', '1080p', '720p', '480p', '360p'];
 const TRASH_LIST = ['$$!!@$$@^!@#$$@', '@@@@@!##!^^^', '####^!!##!@@', '^^^!@##!!##', '$$#!!@#!@##'];
 const CACHE_TTL_MS = 15 * 60 * 1000;
@@ -28,13 +26,9 @@ function isPrivateOrBlockedHost(hostname) {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (h === 'localhost' || h === '::1' || h === '0.0.0.0') return true;
   if (h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.localhost')) return true;
-
   if (h.indexOf(':') !== -1) {
-    if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80') || h.startsWith('::ffff:')) {
-      return true;
-    }
+    if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80') || h.startsWith('::ffff:')) return true;
   }
-
   const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4) {
     const a = parseInt(ipv4[1], 10);
@@ -45,10 +39,74 @@ function isPrivateOrBlockedHost(hostname) {
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
   }
-
   return false;
 }
 
+// ---------- Anubis PoW Solver ----------
+async function sha256Hex(message) {
+  const msgBuffer = new TextEncoder().encode(message);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function solveAnubis(html, origin) {
+  // Ищем JSON с челленджем
+  const match = html.match(/id="anubis_challenge"[^>]*>([\s\S]*?)<\/script>/i) ||
+                html.match(/challenge["']?\s*:\s*["']([^"']+)["']/i);
+  if (!match) return null;
+
+  let challengeData;
+  try {
+    // Пытаемся распарсить как JSON
+    const jsonMatch = html.match(/\{[\s\S]*?"challenge"[\s\S]*?\}/);
+    if (!jsonMatch) return null;
+    challengeData = JSON.parse(jsonMatch[0]);
+  } catch { return null; }
+
+  const { challenge, difficulty = 4 } = challengeData;
+  if (!challenge) return null;
+
+  // Ищем nonce: sha256(challenge + nonce) должен начинаться с difficulty нулей
+  let nonce = 0;
+  const targetZeros = '0'.repeat(difficulty);
+  let found = false;
+  for (let i = 0; i < 1000000; i++) {
+    const hash = await sha256Hex(challenge + i);
+    if (hash.startsWith(targetZeros)) {
+      nonce = i;
+      found = true;
+      break;
+    }
+  }
+  if (!found) return null;
+
+  // Отправляем решение
+  const passUrl = origin + '/.within.website/x/cmd/anubis/api/pass-challenge';
+  try {
+    const res = await fetch(passUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge, response: String(nonce) })
+    });
+    if (!res.ok) return null;
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) {
+      // Извлекаем cookie anubis-auth
+      const cookieMatch = setCookie.match(/(techaro\.lol-anubis-auth[^;]+)/);
+      if (cookieMatch) return cookieMatch[1];
+    }
+    // Если cookie не в заголовке, пробуем получить из тела
+    const text = await res.text();
+    const cookieBodyMatch = text.match(/(techaro\.lol-anubis-auth[^;\s"']+)/);
+    if (cookieBodyMatch) return cookieBodyMatch[1];
+  } catch (e) {
+    console.error('[anubis] pass error', e);
+  }
+  return null;
+}
+
+// ---------- Стандартные функции прокси ----------
 function resolveHlsUrl(ref, baseUrl) {
   const r = String(ref || '').trim();
   if (/^https?:\/\//i.test(r)) return r;
@@ -70,11 +128,7 @@ function clearTrash(data) {
     const b64 = btoa(TRASH_LIST[i]);
     cleaned = cleaned.split(b64).join('');
   }
-  try {
-    return atob(cleaned);
-  } catch (e) {
-    return '';
-  }
+  try { return atob(cleaned); } catch { return ''; }
 }
 
 function parseStreams(rawUrl) {
@@ -89,18 +143,13 @@ function parseStreams(rawUrl) {
     if (!m) continue;
     const label = stripTags(m[1]).trim();
     const variants = m[2].trim().split(/\s+or\s+/i);
-    let hls = '';
-    let mp4 = '';
-    let fallback = '';
+    let hls = '', mp4 = '', fallback = '';
     for (let j = 0; j < variants.length; j++) {
       const u = variants[j].trim();
       if (!u) continue;
       if (!fallback) fallback = u;
-      if (u.indexOf('.m3u8') !== -1 || u.indexOf(':hls:') !== -1) {
-        if (!hls) hls = u;
-      } else if (u.indexOf('.mp4') !== -1) {
-        if (!mp4) mp4 = u;
-      }
+      if (u.indexOf('.m3u8') !== -1 || u.indexOf(':hls:') !== -1) { if (!hls) hls = u; }
+      else if (u.indexOf('.mp4') !== -1) { if (!mp4) mp4 = u; }
     }
     const primary = hls || mp4 || fallback;
     if (primary) {
@@ -117,29 +166,20 @@ function pickStream(parsed, preferredQuality) {
   if (parsed.map[pref]) return parsed.map[pref];
   let idx = QUALITY_ORDER.indexOf(pref);
   if (idx < 0) idx = 1;
-  for (let i = idx; i < QUALITY_ORDER.length; i++) {
-    if (parsed.map[QUALITY_ORDER[i]]) return parsed.map[QUALITY_ORDER[i]];
-  }
-  for (let i = idx - 1; i >= 0; i--) {
-    if (parsed.map[QUALITY_ORDER[i]]) return parsed.map[QUALITY_ORDER[i]];
-  }
+  for (let i = idx; i < QUALITY_ORDER.length; i++) if (parsed.map[QUALITY_ORDER[i]]) return parsed.map[QUALITY_ORDER[i]];
+  for (let i = idx - 1; i >= 0; i--) if (parsed.map[QUALITY_ORDER[i]]) return parsed.map[QUALITY_ORDER[i]];
   return parsed.qualities.length ? parsed.map[parsed.qualities[0]] : null;
 }
 
 function getCacheKey(meta) {
   return [meta.mirror, meta.id, meta.tr, meta.act, meta.s, meta.e, meta.q].join('|');
 }
-
 function getCached(key) {
   const entry = containerStreamCache.get(key);
   if (!entry) return null;
-  if (Date.now() - entry.ts > CACHE_TTL_MS) {
-    containerStreamCache.delete(key);
-    return null;
-  }
+  if (Date.now() - entry.ts > CACHE_TTL_MS) { containerStreamCache.delete(key); return null; }
   return entry;
 }
-
 function setCached(key, val) {
   if (containerStreamCache.size > 200) {
     const firstKey = containerStreamCache.keys().next().value;
@@ -149,18 +189,19 @@ function setCached(key, val) {
 }
 
 function readMeta(searchParams) {
-  const mirror = (searchParams.get('mirror') || 'https://rezka.ag').trim().replace(/\/+$/, '');
-  const id = (searchParams.get('id') || '').trim();
-  const tr = (searchParams.get('tr') || '').trim();
-  const act = (searchParams.get('act') || 'get_movie').trim();
-  const s = (searchParams.get('s') || '').trim();
-  const e = (searchParams.get('e') || '').trim();
-  const q = (searchParams.get('q') || '1080p').trim();
-  const cam = (searchParams.get('cam') || '0').trim();
-  const ads = (searchParams.get('ads') || '0').trim();
-  const dir = (searchParams.get('dir') || '0').trim();
-  const seg = (searchParams.get('seg') || '').trim();
-  return { mirror, id, tr, act, s, e, q, cam, ads, dir, seg };
+  return {
+    mirror: (searchParams.get('mirror') || 'https://rezka.ag').trim().replace(/\/+$/, ''),
+    id: (searchParams.get('id') || '').trim(),
+    tr: (searchParams.get('tr') || '').trim(),
+    act: (searchParams.get('act') || 'get_movie').trim(),
+    s: (searchParams.get('s') || '').trim(),
+    e: (searchParams.get('e') || '').trim(),
+    q: (searchParams.get('q') || '1080p').trim(),
+    cam: (searchParams.get('cam') || '0').trim(),
+    ads: (searchParams.get('ads') || '0').trim(),
+    dir: (searchParams.get('dir') || '0').trim(),
+    seg: (searchParams.get('seg') || '').trim()
+  };
 }
 
 function buildMetaQuery(meta, segName) {
@@ -185,16 +226,9 @@ async function resolveContainerStream(meta, forceRefresh) {
     const hit = getCached(key);
     if (hit && (hit.m3u8Url || hit.mp4Url)) return hit;
   }
-
   let mirrorUrl;
-  try {
-    mirrorUrl = new URL(meta.mirror);
-  } catch (e) {
-    throw new Error('Invalid mirror URL');
-  }
-  if (isPrivateOrBlockedHost(mirrorUrl.hostname)) {
-    throw new Error('Blocked mirror host');
-  }
+  try { mirrorUrl = new URL(meta.mirror); } catch { throw new Error('Invalid mirror URL'); }
+  if (isPrivateOrBlockedHost(mirrorUrl.hostname)) throw new Error('Blocked mirror host');
 
   const form = new URLSearchParams();
   form.set('id', meta.id);
@@ -213,7 +247,7 @@ async function resolveContainerStream(meta, forceRefresh) {
   const res = await fetch(ajaxUrl, {
     method: 'POST',
     headers: {
-      'User-Agent': USER_AGENT,
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
       'Accept': '*/*',
       'Accept-Language': 'ru-RU,ru;q=0.9',
       'Referer': mirrorUrl.origin + '/',
@@ -225,25 +259,17 @@ async function resolveContainerStream(meta, forceRefresh) {
     redirect: 'follow'
   });
 
-  if (!res.ok) {
-    throw new Error('AJAX HTTP ' + res.status);
-  }
-  const json = await res.json();
-  if (!json || !json.success || !json.url) {
-    throw new Error('Stream unavailable from rezka');
-  }
+  if (!res.ok) throw new Error('AJAX HTTP ' + res.status);
+  const text = await res.text();
+  let json;
+  try { json = JSON.parse(text); } catch { throw new Error('Invalid JSON'); }
+  if (!json || !json.success || !json.url) throw new Error('Stream unavailable from rezka');
 
   const parsed = parseStreams(json.url);
   const picked = pickStream(parsed, meta.q);
-  if (!picked) {
-    throw new Error('No playable quality found');
-  }
+  if (!picked) throw new Error('No playable quality found');
 
-  const entry = {
-    m3u8Url: picked.hls || picked.url || '',
-    mp4Url: picked.mp4 || '',
-    segBaseUrl: ''
-  };
+  const entry = { m3u8Url: picked.hls || picked.url || '', mp4Url: picked.mp4 || '', segBaseUrl: '' };
   setCached(key, entry);
   return entry;
 }
@@ -265,41 +291,30 @@ function rewriteM3u8(text, baseUrl, originBase, meta) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
-    if (!trimmed) {
-      out.push(line);
-      continue;
-    }
+    if (!trimmed) { out.push(line); continue; }
     if (trimmed.charAt(0) === '#') {
-      const rewrittenTag = line.replace(/URI="([^"]+)"/g, function (match, uri) {
-        try {
-          const abs = resolveHlsUrl(uri, baseUrl);
-          return 'URI="' + wrapHlsUrl(abs, originBase, meta, uri) + '"';
-        } catch (e) {
-          return match;
-        }
+      const rewrittenTag = line.replace(/URI="([^"]+)"/g, (match, uri) => {
+        try { const abs = resolveHlsUrl(uri, baseUrl); return 'URI="' + wrapHlsUrl(abs, originBase, meta, uri) + '"'; }
+        catch { return match; }
       });
       out.push(rewrittenTag);
       continue;
     }
-    try {
-      const absUrl = resolveHlsUrl(trimmed, baseUrl);
-      out.push(wrapHlsUrl(absUrl, originBase, meta, trimmed));
-    } catch (e) {
-      out.push(line);
-    }
+    try { const absUrl = resolveHlsUrl(trimmed, baseUrl); out.push(wrapHlsUrl(absUrl, originBase, meta, trimmed)); }
+    catch { out.push(line); }
   }
   return out.join('\n');
 }
 
-function buildUpstreamHeaders(parsedUrl, rangeHeader, incomingCookie) {
+function buildUpstreamHeaders(parsedUrl, rangeHeader, cookie) {
   const h = new Headers({
-    'User-Agent': USER_AGENT,
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
     'Accept': '*/*',
     'Accept-Language': 'ru-RU,ru;q=0.9',
     'Referer': parsedUrl.origin + '/',
     'Origin': parsedUrl.origin
   });
-  if (incomingCookie) h.set('Cookie', incomingCookie);
+  if (cookie) h.set('Cookie', cookie);
   if (rangeHeader) h.set('Range', rangeHeader);
   return h;
 }
@@ -307,28 +322,19 @@ function buildUpstreamHeaders(parsedUrl, rangeHeader, incomingCookie) {
 async function handleAtomicPlay(req, reqUrl, originBase) {
   const meta = readMeta(reqUrl.searchParams);
   if (!meta.id || !meta.tr) {
-    return new Response(JSON.stringify({ error: 'Missing id or tr' }), {
-      status: 400,
-      headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-    });
+    return new Response(JSON.stringify({ error: 'Missing id or tr' }), { status: 400, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) });
   }
-
   try {
     let entry = await resolveContainerStream(meta, false);
     if (!entry.m3u8Url) {
-      return new Response(JSON.stringify({ error: 'No HLS stream available' }), {
-        status: 404,
-        headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-      });
+      return new Response(JSON.stringify({ error: 'No HLS stream available' }), { status: 404, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) });
     }
-
     let m3u8Parsed = new URL(entry.m3u8Url);
     let upstream = await fetch(m3u8Parsed.toString(), {
       method: req.method === 'HEAD' ? 'HEAD' : 'GET',
       headers: buildUpstreamHeaders(m3u8Parsed, null, req.headers.get('cookie')),
       redirect: 'follow'
     });
-
     if ((upstream.status === 403 || upstream.status === 404) && !reqUrl.searchParams.get('noretry')) {
       console.log('[play-heal]', meta.id, meta.tr, meta.q, 'status', upstream.status, '-> refreshing');
       entry = await resolveContainerStream(meta, true);
@@ -339,52 +345,29 @@ async function handleAtomicPlay(req, reqUrl, originBase) {
         redirect: 'follow'
       });
     }
-
     if (upstream.ok) {
       const resolvedBase = upstream.url || m3u8Parsed.toString();
       entry.segBaseUrl = resolvedBase;
       setCached(getCacheKey(meta), entry);
     }
-
     console.log('[play]', req.method, upstream.status, meta.id, meta.tr, meta.q);
-
-    const respHeaders = makeCorsHeaders({
-      'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-      'Cache-Control': 'no-store'
-    });
-
+    const respHeaders = makeCorsHeaders({ 'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8', 'Cache-Control': 'no-store' });
     if (req.method === 'HEAD' || !upstream.ok) {
-      return new Response(req.method === 'HEAD' ? null : upstream.body, {
-        status: upstream.status,
-        headers: respHeaders
-      });
+      return new Response(req.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: respHeaders });
     }
-
     const playlistText = await upstream.text();
     const rewritten = rewriteM3u8(playlistText, upstream.url || m3u8Parsed.toString(), originBase, meta);
     return new Response(rewritten, { status: upstream.status, headers: respHeaders });
   } catch (err) {
     console.error('[play-err]', meta.id, err && err.message ? err.message : String(err));
-    return new Response(JSON.stringify({ error: err && err.message ? err.message : String(err) }), {
-      status: 502,
-      headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-    });
+    return new Response(JSON.stringify({ error: err && err.message ? err.message : String(err) }), { status: 502, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) });
   }
 }
 
 export default async function handler(req) {
-  if (req.method === 'OPTIONS') {
-    const acrh = req.headers.get('access-control-request-headers');
-    const h = makeCorsHeaders();
-    if (acrh) h.set('Access-Control-Allow-Headers', acrh);
-    return new Response(null, { status: 204, headers: h });
-  }
-
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: makeCorsHeaders() });
   if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
-      status: 405,
-      headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-    });
+    return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) });
   }
 
   const reqUrl = new URL(req.url);
@@ -392,71 +375,41 @@ export default async function handler(req) {
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || reqUrl.host;
   const originBase = proto + '://' + host;
 
-  // Atomic self-healing HLS playlist endpoint
   if (reqUrl.pathname.indexOf('/api/hls/play.m3u8') !== -1 || (reqUrl.searchParams.get('id') && !reqUrl.searchParams.get('url'))) {
     return handleAtomicPlay(req, reqUrl, originBase);
   }
 
   const target = (reqUrl.searchParams.get('url') || '').trim();
   if (!target) {
-    return new Response(JSON.stringify({ error: 'Missing url query parameter' }), {
-      status: 400,
-      headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-    });
+    return new Response(JSON.stringify({ error: 'Missing url query parameter' }), { status: 400, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) });
   }
 
   let parsed;
-  try {
-    parsed = new URL(target);
-  } catch (e) {
-    return new Response(JSON.stringify({ error: 'Invalid target URL' }), {
-      status: 400,
-      headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-    });
-  }
-
+  try { parsed = new URL(target); } catch { return new Response(JSON.stringify({ error: 'Invalid target URL' }), { status: 400, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) }); }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return new Response(JSON.stringify({ error: 'Only http and https URLs are allowed' }), {
-      status: 400,
-      headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-    });
+    return new Response(JSON.stringify({ error: 'Only http and https URLs are allowed' }), { status: 400, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) });
   }
-
   if (isPrivateOrBlockedHost(parsed.hostname)) {
-    return new Response(JSON.stringify({ error: 'Target host is not allowed' }), {
-      status: 403,
-      headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-    });
+    return new Response(JSON.stringify({ error: 'Target host is not allowed' }), { status: 403, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) });
   }
 
   const meta = readMeta(reqUrl.searchParams);
   const hasSelfHeal = !!(meta.id && meta.tr && (meta.seg || reqUrl.pathname.indexOf('/api/hls/video.mp4') !== -1));
   const rangeHeader = (req.method === 'GET' || req.method === 'HEAD') ? req.headers.get('range') : null;
-  const incomingCookie = req.headers.get('cookie');
 
-  // If THIS container already cached a fresh IP-bound base URL for this stream, use it directly!
   let effectiveParsed = parsed;
   if (hasSelfHeal && req.method !== 'POST') {
     const cached = getCached(getCacheKey(meta));
     if (cached) {
       try {
-        if (meta.seg && cached.segBaseUrl) {
-          effectiveParsed = new URL(resolveHlsUrl(meta.seg, cached.segBaseUrl));
-        } else if (!meta.seg && cached.mp4Url && reqUrl.pathname.indexOf('/api/hls/video.mp4') !== -1) {
-          effectiveParsed = new URL(cached.mp4Url);
-        }
-      } catch (e) {
-        effectiveParsed = parsed;
-      }
+        if (meta.seg && cached.segBaseUrl) effectiveParsed = new URL(resolveHlsUrl(meta.seg, cached.segBaseUrl));
+        else if (!meta.seg && cached.mp4Url && reqUrl.pathname.indexOf('/api/hls/video.mp4') !== -1) effectiveParsed = new URL(cached.mp4Url);
+      } catch { effectiveParsed = parsed; }
     }
   }
 
-  const upstreamHeaders = buildUpstreamHeaders(effectiveParsed, rangeHeader, incomingCookie);
-  const fetchInit = {
-    method: req.method,
-    headers: upstreamHeaders,
-    redirect: 'follow'
-  };
+  const upstreamHeaders = buildUpstreamHeaders(effectiveParsed, rangeHeader, req.headers.get('cookie'));
+  const fetchInit = { method: req.method, headers: upstreamHeaders, redirect: 'follow' };
 
   if (req.method === 'POST') {
     const bodyText = await req.text();
@@ -468,79 +421,67 @@ export default async function handler(req) {
   try {
     let upstream = await fetch(effectiveParsed.toString(), fetchInit);
 
-    // Self-heal on 403/404 when a different container IP rotated in mid-playback!
+    // Если получили Anubis-заглушку, пробуем решить
+    if (upstream.ok && (req.method === 'GET' || req.method === 'POST')) {
+      const contentType = upstream.headers.get('content-type') || '';
+      if (contentType.includes('text/html') || contentType.includes('text/plain')) {
+        const clone = upstream.clone();
+        const text = await clone.text();
+        if (text.includes('anubis_challenge')) {
+          console.log('[anubis] detected, solving...');
+          const cookie = await solveAnubis(text, effectiveParsed.origin);
+          if (cookie) {
+            upstreamHeaders.set('Cookie', cookie);
+            // Повторяем запрос с новой cookie
+            upstream = await fetch(effectiveParsed.toString(), { ...fetchInit, headers: upstreamHeaders });
+            console.log('[anubis] solved, retry status', upstream.status);
+          }
+        }
+      }
+    }
+
+    // Self-heal on 403/404
     if ((upstream.status === 403 || upstream.status === 404) && hasSelfHeal && req.method !== 'POST') {
       try {
         console.log('[seg-heal]', meta.id, meta.tr, meta.q, meta.seg || 'mp4', 'got', upstream.status);
         const fresh = await resolveContainerStream(meta, true);
         let healedUrl = '';
         if (meta.seg && fresh.m3u8Url) {
-          const m3u8Res = await fetch(fresh.m3u8Url, {
-            method: 'GET',
-            headers: buildUpstreamHeaders(new URL(fresh.m3u8Url), null, incomingCookie),
-            redirect: 'follow'
-          });
+          const m3u8Res = await fetch(fresh.m3u8Url, { method: 'GET', headers: buildUpstreamHeaders(new URL(fresh.m3u8Url), null, req.headers.get('cookie')), redirect: 'follow' });
           const resolvedBase = m3u8Res.url || fresh.m3u8Url;
           fresh.segBaseUrl = resolvedBase;
           setCached(getCacheKey(meta), fresh);
           healedUrl = resolveHlsUrl(meta.seg, resolvedBase);
-        } else if (fresh.mp4Url) {
-          healedUrl = fresh.mp4Url;
-        }
+        } else if (fresh.mp4Url) healedUrl = fresh.mp4Url;
         if (healedUrl) {
           const healedParsed = new URL(healedUrl);
-          upstream = await fetch(healedParsed.toString(), {
-            method: req.method,
-            headers: buildUpstreamHeaders(healedParsed, rangeHeader, incomingCookie),
-            redirect: 'follow'
-          });
+          upstream = await fetch(healedParsed.toString(), { method: req.method, headers: buildUpstreamHeaders(healedParsed, rangeHeader, req.headers.get('cookie')), redirect: 'follow' });
           effectiveParsed = healedParsed;
           console.log('[seg-healed]', upstream.status, meta.id, meta.seg || 'mp4');
         }
-      } catch (healErr) {
-        console.error('[seg-heal-err]', healErr && healErr.message ? healErr.message : String(healErr));
-      }
+      } catch (healErr) { console.error('[seg-heal-err]', healErr); }
     }
 
     const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
-    const isM3u8 =
-      contentType.toLowerCase().indexOf('mpegurl') !== -1 ||
-      effectiveParsed.pathname.toLowerCase().endsWith('.m3u8');
-
+    const isM3u8 = contentType.toLowerCase().indexOf('mpegurl') !== -1 || effectiveParsed.pathname.toLowerCase().endsWith('.m3u8');
     if (upstream.status >= 400 || req.method === 'POST' || isM3u8) {
       console.log('[proxy]', req.method, upstream.status, effectiveParsed.hostname, effectiveParsed.pathname.slice(0, 60));
     }
-
-    const respHeaders = makeCorsHeaders({
-      'Content-Type': isM3u8 ? 'application/vnd.apple.mpegurl; charset=utf-8' : contentType,
-      'Cache-Control': 'no-store'
-    });
-
+    const respHeaders = makeCorsHeaders({ 'Content-Type': isM3u8 ? 'application/vnd.apple.mpegurl; charset=utf-8' : contentType, 'Cache-Control': 'no-store' });
     const acceptRanges = upstream.headers.get('accept-ranges');
     const contentRange = upstream.headers.get('content-range');
     const contentLength = upstream.headers.get('content-length');
     if (acceptRanges) respHeaders.set('Accept-Ranges', acceptRanges);
     if (contentRange) respHeaders.set('Content-Range', contentRange);
-
     if (isM3u8 && upstream.ok && req.method !== 'HEAD') {
       const playlistText = await upstream.text();
       const rewritten = rewriteM3u8(playlistText, upstream.url || effectiveParsed.toString(), originBase, meta.id ? meta : null);
       return new Response(rewritten, { status: upstream.status, headers: respHeaders });
     }
-
     if (contentLength) respHeaders.set('Content-Length', contentLength);
-    return new Response(req.method === 'HEAD' ? null : upstream.body, {
-      status: upstream.status,
-      headers: respHeaders
-    });
+    return new Response(req.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: respHeaders });
   } catch (err) {
-    console.error('[proxy-err]', effectiveParsed.hostname, err && err.message ? err.message : String(err));
-    return new Response(JSON.stringify({
-      error: 'Upstream request failed',
-      message: err && err.message ? err.message : String(err)
-    }), {
-      status: 502,
-      headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' })
-    });
+    console.error('[proxy-err]', effectiveParsed.hostname, err);
+    return new Response(JSON.stringify({ error: 'Upstream request failed', message: err && err.message ? err.message : String(err) }), { status: 502, headers: makeCorsHeaders({ 'Content-Type': 'application/json; charset=utf-8' }) });
   }
 }
