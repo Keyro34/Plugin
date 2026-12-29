@@ -146,9 +146,9 @@
 
     function rezka2Mirror() {
       var url = Lampa.Storage.get('online_mod_rezka2_mirror', '') + '';
-      if (!url) return 'https://kvk.zone';
+      if (!url || /bwa\.ad|hdrezka\.sh|kvk\.zone/i.test(url)) return 'https://rezka.ag';
       if (url.indexOf('://') == -1) url = 'https://' + url;
-      if (url.charAt(url.length - 1) === '/') url = url.substring(0, url.length - 1);
+      while (url.charAt(url.length - 1) === '/') url = url.substring(0, url.length - 1);
       return url;
     }
 
@@ -2045,11 +2045,12 @@
       var select_title = '';
       var prefer_http = Lampa.Storage.field('online_mod_prefer_http') === true;
       var prefer_mp4 = Lampa.Storage.field('online_mod_prefer_mp4') === true;
+      var FALLBACK_HOST = 'https://rezka.ag';
 
       // ── ЗЕРКАЛО HDREZKA (меняется в настройках) ───────────────────────
       var host = Lampa.Storage.get('online_mod_rezka2_host', '') + '';
       if (!host) host = Lampa.Storage.get('online_mod_rezka2_mirror', '') + '';
-      if (!host || host.indexOf('bwa.ad') !== -1) host = 'https://rezka.ag';
+      if (!host || /bwa\.ad|hdrezka\.sh|kvk\.zone/i.test(host)) host = FALLBACK_HOST;
       if (host.indexOf('://') === -1) host = 'https://' + host;
       while (host.charAt(host.length - 1) === '/') host = host.substring(0, host.length - 1);
 
@@ -2109,7 +2110,7 @@
       // ── Хелперы для Vercel self-heal proxy ────────────────────────────
       function proxyUrl(url) {
         if (useSelfHealProxy) {
-          return customProxy + '/?url=' + encodeURIComponent(url);
+          return customProxy + '/api/proxy?url=' + encodeURIComponent(url);
         }
         return component.proxyLink(url, prox, prox_enc, 'enc2t');
       }
@@ -2152,7 +2153,24 @@
         return p.join('&');
       }
 
+      function isAnubisHtml(text) {
+        return typeof text === 'string' && text.indexOf('anubis_challenge') !== -1;
+      }
+
+      function switchToFallbackHost() {
+        if (host === FALLBACK_HOST) return false;
+        host = FALLBACK_HOST;
+        ref = host + '/';
+        embed = ref;
+        return true;
+      }
+
       function checkErrorForm(str) {
+        if (isAnubisHtml(str)) {
+          if (switchToFallbackHost()) return 'retry';
+          error_message = 'Зеркало защищено Anubis. Используйте https://rezka.ag';
+          return;
+        }
         var login_form = str.match(/<form id="check-form" class="check-form" method="post" action="\/ajax\/login\/">/);
         if (login_form) { error_message = Lampa.Lang.translate('online_mod_authorization_required') + ' HDrezka'; return; }
         var error_form = str.match(/(<div class="error-code">[^<]*<div>[^<]*<\/div>[^<]*<\/div>)\s*(<div class="error-title">[^<]*<\/div>)/);
@@ -2185,7 +2203,11 @@
           network.timeout(10000);
           network["native"](proxyUrl(u), function (str) {
             str = (str || '').replace(/\n/g, '');
-            checkErrorForm(str);
+            if (checkErrorForm(str) === 'retry') {
+              more_url = embed + 'search/?do=search&subaction=search';
+              query_more(query, page, data, callback);
+              return;
+            }
             var links = str.match(/<div class="b-content__inline_item-link">\s*<a [^>]*>[^<]*<\/a>\s*<div>[^<]*<\/div>\s*<\/div>/g);
             var have_more = str.indexOf('b-navigation__next') !== -1;
             if (links && links.length) {
@@ -2288,7 +2310,12 @@
           network.timeout(10000);
           network["native"](proxyUrl(url), function (str) {
             str = (str || '').replace(/\n/g, '');
-            checkErrorForm(str);
+            if (checkErrorForm(str) === 'retry') {
+              url = embed + 'engine/ajax/search.php';
+              more_url = embed + 'search/?do=search&subaction=search';
+              query_search(query, data, callback);
+              return;
+            }
             var links = str.match(/<li><a href=.*?<\/li>/g);
             var have_more = str.indexOf('<a class="b-search__live_all"') !== -1;
             if (links && links.length) data = data.concat(links);
@@ -2307,9 +2334,11 @@
         var _year_str = search_year ? (' ' + search_year) : '';
         var _orig = object.movie.original_title || object.movie.original_name || '';
         var _search_queries = [];
+        if (_orig && _orig !== select_title) _search_queries.push(_orig + _year_str);
+        _search_queries.push(select_title + _year_str);
         if (_orig && _orig !== select_title) _search_queries.push(component.cleanTitle(_orig) + _year_str);
         _search_queries.push(component.cleanTitle(select_title) + _year_str);
-        if (_year_str) _search_queries.push(component.cleanTitle(select_title));
+        if (_year_str) _search_queries.push(select_title);
         _search_queries = _search_queries.filter(function(q, i, a){ return a.indexOf(q) === i && q.trim(); });
 
         var query_title_search = function () {
@@ -2355,6 +2384,11 @@
         network.clear();
         network.timeout(10000);
         network["native"](proxyUrl(url), function (str) {
+          if (checkErrorForm(str) === 'retry') {
+            url = url.replace(/^https?:\/\/[^\/]+/i, host);
+            getPage(url);
+            return;
+          }
           extractData(str);
           if (extract.film_id) getEpisodes(success);
           else if (error_message) component.empty(error_message);
@@ -2592,7 +2626,7 @@
               } else if (/\.mp4/i.test(link)) {
                 file = customProxy + '/api/hls/video.mp4?url=' + encodeURIComponent(link) + '&' + meta;
               } else {
-                file = customProxy + '/?url=' + encodeURIComponent(link);
+                file = customProxy + '/api/proxy?url=' + encodeURIComponent(link);
               }
             } else {
               file = component.proxyStream(link, 'rezka2');
@@ -2620,7 +2654,7 @@
             link = component.fixLinkProtocol(link, prefer_http, 'full');
             return {
               label: item.label,
-              url: useSelfHealProxy ? (customProxy + '/?url=' + encodeURIComponent(link)) : component.processSubs(link)
+              url: useSelfHealProxy ? (customProxy + '/api/proxy?url=' + encodeURIComponent(link)) : component.processSubs(link)
             };
           });
         }
