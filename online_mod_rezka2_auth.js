@@ -2038,7 +2038,7 @@
       }
     }
 
-        function rezka2(component, _object) {
+    function rezka2(component, _object) {
       var network = new Lampa.Reguest();
       var extract = {};
       var object = _object;
