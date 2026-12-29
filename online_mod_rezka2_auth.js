@@ -2050,7 +2050,7 @@
       // ── ЗЕРКАЛО HDREZKA (меняется в настройках) ───────────────────────
       var host = Lampa.Storage.get('online_mod_rezka2_host', '') + '';
       if (!host) host = Lampa.Storage.get('online_mod_rezka2_mirror', '') + '';
-      if (!host || /bwa\.ad|hdrezka\.sh|kvk\.zone/i.test(host)) host = FALLBACK_HOST;
+      if (!host) host = 'https://rezka.ag'; // значение по умолчанию, если поле пустое
       if (host.indexOf('://') === -1) host = 'https://' + host;
       while (host.charAt(host.length - 1) === '/') host = host.substring(0, host.length - 1);
 
