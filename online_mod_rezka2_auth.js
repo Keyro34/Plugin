@@ -258,6 +258,18 @@
       var user_proxy2 = (proxy_other_url || proxy2) + param_ip;
       var user_proxy3 = (proxy_other_url || proxy3) + param_ip;
       var user_proxy4 = proxy4 + 'ipno/';
+      if (name === 'rezka2') {
+        // Отдельный HDrezka прокси: работает независимо от переключателей
+        var rezka_proxy = (Lampa.Storage.field('online_mod_proxy_hdrezka_url') || '') + '';
+        rezka_proxy = rezka_proxy.trim();
+
+        if (rezka_proxy) {
+          if (rezka_proxy.indexOf('://') === -1) rezka_proxy = 'https://' + rezka_proxy;
+          if (rezka_proxy.charAt(rezka_proxy.length - 1) !== '/') rezka_proxy += '/';
+          return rezka_proxy + (rezka_proxy.indexOf('keyro34') !== -1 ? 'ipno/' : param_ip);
+        }
+      }
+
       if (name === 'lumex_api') return user_proxy2;
       if (name === 'filmix_site') return proxy_other && proxy_secret_ip || user_proxy1;
       if (name === 'filmix_site_alt') return proxy_other && proxy_secret_ip || user_proxy2;
@@ -2054,23 +2066,20 @@
       if (host.indexOf('://') === -1) host = 'https://' + host;
       while (host.charAt(host.length - 1) === '/') host = host.substring(0, host.length - 1);
 
-      // ── HDREZKA ПРОКСИ (только для HDrezka) ───────────────────────────
-      var customProxy = (Lampa.Storage.field('online_mod_rezka2_proxy', '') || '') + '';
-      if (customProxy) {
-        if (customProxy.indexOf('://') === -1) customProxy = 'https://' + customProxy;
-        customProxy = customProxy.replace(/\/+$/, '').replace(/\/api\/proxy(\?url=)?$/i, '').replace(/\?url=$/i, '').replace(/\/+$/, '');
-      }
-      if (!customProxy && Lampa.Storage.field('online_mod_proxy_other') === true) {
-        customProxy = (Lampa.Storage.field('online_mod_proxy_other_url') || '') + '';
-        if (customProxy && customProxy.indexOf('://') === -1) customProxy = 'https://' + customProxy;
-        customProxy = customProxy.replace(/\/+$/, '');
+      // ── АЛЬТЕРНАТИВНЫЙ VERCEL PROXY ───────────────────────────────────
+      var customProxy = '';
+      var rezkaProxy = ((Lampa.Storage.field('online_mod_proxy_hdrezka_url') || '') + '').trim();
+      // Формат Vercel (/api/proxy?url=) — для *.vercel.app или адреса с /api/proxy на конце
+      var rezkaProxyVercel = /\.vercel\.app\/?$|\/api\/proxy\/?$/i.test(rezkaProxy);
+      if (rezkaProxy ? rezkaProxyVercel : Lampa.Storage.field('online_mod_proxy_other') === true) {
+        customProxy = rezkaProxy ? rezkaProxy.replace(/\/api\/proxy\/?$/i, '') : (Lampa.Storage.field('online_mod_proxy_other_url') || '') + '';
+        if (customProxy) {
+          if (customProxy.indexOf('://') === -1) customProxy = 'https://' + customProxy;
+          while (customProxy.charAt(customProxy.length - 1) === '/') customProxy = customProxy.substring(0, customProxy.length - 1);
+        }
       }
 
-      var useSelfHealProxy = !!(customProxy && (
-        (Lampa.Storage.field('online_mod_rezka2_proxy', '') || '') !== '' ||
-        Lampa.Storage.field('online_mod_proxy_rezka2') === true ||
-        Lampa.Storage.field('online_mod_proxy_other') === true
-      ));
+      var useSelfHealProxy = !!customProxy;
 
       var prox = useSelfHealProxy ? '' : component.proxy('rezka2');
       var ref = host + '/';
@@ -15249,7 +15258,6 @@
       Lampa.Params.select('online_mod_kinobase_mirror', '', '');
       Lampa.Params.select('online_mod_kinobase_cookie', '', '');
       Lampa.Params.select('online_mod_rezka2_mirror', '', '');
-      Lampa.Params.select('online_mod_rezka2_proxy', '', '');
       Lampa.Params.select('online_mod_rezka2_name', '', '');
       Lampa.Params.select('online_mod_rezka2_password', '', '');
       Lampa.Params.select('online_mod_rezka2_cookie', '', '');
@@ -15267,6 +15275,7 @@
       Lampa.Params.select('online_mod_fancdn_cookie', '', '');
       Lampa.Params.select('online_mod_fancdn_token', '', '');
       Lampa.Params.select('online_mod_proxy_other_url', '', '');
+      Lampa.Params.select('online_mod_proxy_hdrezka_url', '', '');
       Lampa.Params.select('online_mod_secret_password', '', '');
 
       if (window.location.protocol === 'https:') {
@@ -15426,6 +15435,13 @@
           en: 'Alternative proxy',
           zh: '备用代理'
         },
+        online_mod_proxy_hdrezka_url: {
+          ru: 'HDrezka прокси',
+          uk: 'HDrezka проксі',
+          be: 'HDrezka проксі',
+          en: 'HDrezka proxy',
+          zh: 'HDrezka 代理'
+        },
         online_mod_proxy_balanser: {
           ru: 'Проксировать',
           uk: 'Проксирувати',
@@ -15523,13 +15539,6 @@
           be: 'Кукі для Kinobase',
           en: 'Cookie for Kinobase',
           zh: 'Kinobase 的 Cookie'
-        },
-        online_mod_rezka2_proxy: {
-          ru: 'HDrezka прокси',
-          uk: 'HDrezka проксі',
-          be: 'HDrezka проксі',
-          en: 'HDrezka proxy',
-          zh: 'HDrezka 代理'
         },
         online_mod_rezka2_mirror: {
           ru: 'Зеркало для HDrezka',
@@ -17054,7 +17063,7 @@
 
       template += "\n        <div class=\"settings-param selector\" data-name=\"online_mod_use_stream_proxy\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">#{online_mod_use_stream_proxy}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>";
       template += "\n        <div class=\"settings-param selector\" data-name=\"online_mod_rezka2_prx_ukr\" data-type=\"select\">\n            <div class=\"settings-param__name\">#{online_mod_rezka2_prx_ukr}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>";
-      template += "\n        <div class=\"settings-param selector\" data-name=\"online_mod_proxy_find_ip\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">#{online_mod_proxy_find_ip}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>\n        <div class=\"settings-param selector\" data-name=\"online_mod_proxy_other\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">#{online_mod_proxy_other}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>\n        <div class=\"settings-param selector\" data-name=\"online_mod_proxy_other_url\" data-type=\"input\" placeholder=\"#{settings_cub_not_specified}\">\n            <div class=\"settings-param__name\">#{online_mod_proxy_other_url}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>\n        <div class=\"settings-param selector\" data-name=\"online_mod_secret_password\" data-type=\"input\" data-string=\"true\" placeholder=\"#{settings_cub_not_specified}\">\n            <div class=\"settings-param__name\">#{online_mod_secret_password}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>";
+      template += "\n        <div class=\"settings-param selector\" data-name=\"online_mod_proxy_find_ip\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">#{online_mod_proxy_find_ip}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>\n        <div class=\"settings-param selector\" data-name=\"online_mod_proxy_other\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">#{online_mod_proxy_other}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>\n        <div class=\"settings-param selector\" data-name=\"online_mod_proxy_other_url\" data-type=\"input\" placeholder=\"#{settings_cub_not_specified}\">\n            <div class=\"settings-param__name\">#{online_mod_proxy_other_url}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>\n        <div class=\"settings-param selector\" data-name=\"online_mod_proxy_hdrezka_url\" data-type=\"input\" placeholder=\"#{settings_cub_not_specified}\">\n            <div class=\"settings-param__name\">#{online_mod_proxy_hdrezka_url}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>\n        <div class=\"settings-param selector\" data-name=\"online_mod_secret_password\" data-type=\"input\" data-string=\"true\" placeholder=\"#{settings_cub_not_specified}\">\n            <div class=\"settings-param__name\">#{online_mod_secret_password}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>";
 
       if (Utils.isDebug()) {
         template += "\n        <div class=\"settings-param selector\" data-name=\"online_mod_av1_support\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">#{online_mod_av1_support}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>";
