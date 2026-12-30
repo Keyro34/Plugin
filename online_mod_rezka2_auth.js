@@ -2054,17 +2054,20 @@
       if (host.indexOf('://') === -1) host = 'https://' + host;
       while (host.charAt(host.length - 1) === '/') host = host.substring(0, host.length - 1);
 
-      // ── АЛЬТЕРНАТИВНЫЙ VERCEL PROXY ───────────────────────────────────
-      var customProxy = '';
-      if (Lampa.Storage.field('online_mod_proxy_other') === true) {
+      // ── HDREZKA ПРОКСИ (только для HDrezka) ───────────────────────────
+      var customProxy = (Lampa.Storage.field('online_mod_rezka2_proxy', '') || '') + '';
+      if (customProxy) {
+        if (customProxy.indexOf('://') === -1) customProxy = 'https://' + customProxy;
+        customProxy = customProxy.replace(/\/+$/, '').replace(/\/api\/proxy(\?url=)?$/i, '').replace(/\?url=$/i, '').replace(/\/+$/, '');
+      }
+      if (!customProxy && Lampa.Storage.field('online_mod_proxy_other') === true) {
         customProxy = (Lampa.Storage.field('online_mod_proxy_other_url') || '') + '';
-        if (customProxy) {
-          if (customProxy.indexOf('://') === -1) customProxy = 'https://' + customProxy;
-          while (customProxy.charAt(customProxy.length - 1) === '/') customProxy = customProxy.substring(0, customProxy.length - 1);
-        }
+        if (customProxy && customProxy.indexOf('://') === -1) customProxy = 'https://' + customProxy;
+        customProxy = customProxy.replace(/\/+$/, '');
       }
 
       var useSelfHealProxy = !!(customProxy && (
+        (Lampa.Storage.field('online_mod_rezka2_proxy', '') || '') !== '' ||
         Lampa.Storage.field('online_mod_proxy_rezka2') === true ||
         Lampa.Storage.field('online_mod_proxy_other') === true
       ));
@@ -15246,6 +15249,7 @@
       Lampa.Params.select('online_mod_kinobase_mirror', '', '');
       Lampa.Params.select('online_mod_kinobase_cookie', '', '');
       Lampa.Params.select('online_mod_rezka2_mirror', '', '');
+      Lampa.Params.select('online_mod_rezka2_proxy', '', '');
       Lampa.Params.select('online_mod_rezka2_name', '', '');
       Lampa.Params.select('online_mod_rezka2_password', '', '');
       Lampa.Params.select('online_mod_rezka2_cookie', '', '');
@@ -15519,6 +15523,13 @@
           be: 'Кукі для Kinobase',
           en: 'Cookie for Kinobase',
           zh: 'Kinobase 的 Cookie'
+        },
+        online_mod_rezka2_proxy: {
+          ru: 'HDrezka прокси',
+          uk: 'HDrezka проксі',
+          be: 'HDrezka проксі',
+          en: 'HDrezka proxy',
+          zh: 'HDrezka 代理'
         },
         online_mod_rezka2_mirror: {
           ru: 'Зеркало для HDrezka',
