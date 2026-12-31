@@ -1,4 +1,4 @@
-//19.04.2026 - Fix
+//30.12.2026 - Fix
 
 (function () {
     'use strict';
@@ -270,6 +270,7 @@
         }
       }
 
+      if (name === 'cdnvideohub') return 'https://keyro.keyro.workers.dev/';
       if (name === 'lumex_api') return user_proxy2;
       if (name === 'filmix_site') return proxy_other && proxy_secret_ip || user_proxy1;
       if (name === 'filmix_site_alt') return proxy_other && proxy_secret_ip || user_proxy2;
@@ -9907,7 +9908,7 @@
         var url = Lampa.Utils.addUrlComponent(embed + atob('cGxheWxpc3Q/cHViPTEyJmFnZ3I9a3A='), 'id=' + kinopoisk_id);
         network.clear();
         network.timeout(10000);
-        network["native"](component.proxyLink(url, prox), function (json) {
+        network["native"](component.proxyLink(url, prox, '', ''), function (json) {
           parse(json);
         }, function (a, c) {
           if (a.status == 500 && !a.responseText || a.status == 0 && a.statusText !== 'timeout') {
@@ -10180,7 +10181,7 @@
         var url = embed + 'video/' + element.data_id;
         network.clear();
         network.timeout(10000);
-        network["native"](component.proxyLink(url, prox), function (json) {
+        network["native"](component.proxyLink(url, prox, '', ''), function (json) {
           if (json && json.sources) {
             var file = '',
                 quality = false;
