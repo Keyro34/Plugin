@@ -10187,6 +10187,10 @@
             var file = '',
                 quality = false;
             var items = extractItems(json.sources);
+            // Видео тоже пускаем через воркер: ссылки okcdn привязаны к IP запроса
+            items.forEach(function (item) {
+              item.file = component.proxyLink(item.file, prox, '', '');
+            });
 
             if (items && items.length) {
               file = items[0].file;
