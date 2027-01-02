@@ -1,4 +1,4 @@
-//30.12.2026 - Fix
+//01.01.2027 - Fix
 
 (function () {
     'use strict';
@@ -244,6 +244,7 @@
       var proxy2 = proxy2_base + (param_ip ? '' : 'ip/');
       var proxy3 = 'https://cors557.deno.dev/';
       var proxy4 = 'https://proxy.keyro34.deno.net/';
+      var proxy5 = 'https://keyro.keyro.workers.dev/';
       var proxy_secret = '';
       var proxy_secret_ip = '';
 
@@ -270,7 +271,7 @@
         }
       }
 
-      if (name === 'cdnvideohub') return 'https://keyro.keyro.workers.dev/';
+      if (name === 'cdnvideohub') return proxy5;
       if (name === 'lumex_api') return user_proxy2;
       if (name === 'filmix_site') return proxy_other && proxy_secret_ip || user_proxy1;
       if (name === 'filmix_site_alt') return proxy_other && proxy_secret_ip || user_proxy2;
@@ -2051,6 +2052,12 @@
       }
     }
 
+    // Кэш страниц HDrezka в памяти, чтобы не качать их через прокси повторно
+    var rezka2PageCache = {};
+    var rezka2PageKeys = [];
+    var REZKA2_CACHE_TTL = 30 * 60 * 1000;
+    var REZKA2_CACHE_MAX = 30;
+
     function rezka2(component, _object) {
       var network = new Lampa.Reguest();
       var extract = {};
@@ -2126,6 +2133,24 @@
           return customProxy + '/api/proxy?url=' + encodeURIComponent(url);
         }
         return component.proxyLink(url, prox, prox_enc, 'enc2t');
+      }
+
+      function cachedText(url, success, error, postdata, opts) {
+        var key = url + '|' + (postdata || '');
+        var hit = rezka2PageCache[key];
+        if (hit && Date.now() - hit.time < REZKA2_CACHE_TTL) {
+          setTimeout(function () { success(hit.data); }, 0);
+          return;
+        }
+        network["native"](url, function (str) {
+          // Сохраняем только полезные ответы, а не капчу или форму входа
+          if (/initCDN(Series|Movies)Events|b-content__inline_item-link|<li><a href=/.test(str || '')) {
+            if (!rezka2PageCache[key]) rezka2PageKeys.push(key);
+            rezka2PageCache[key] = { time: Date.now(), data: str };
+            if (rezka2PageKeys.length > REZKA2_CACHE_MAX) delete rezka2PageCache[rezka2PageKeys.shift()];
+          }
+          success(str);
+        }, error, postdata, opts);
       }
 
       function reqOpts(extra) {
@@ -2214,7 +2239,7 @@
           var u = more_url + '&q=' + encodeURIComponent(query) + '&page=' + encodeURIComponent(page);
           network.clear();
           network.timeout(10000);
-          network["native"](proxyUrl(u), function (str) {
+          cachedText(proxyUrl(u), function (str) {
             str = (str || '').replace(/\n/g, '');
             if (checkErrorForm(str) === 'retry') {
               more_url = embed + 'search/?do=search&subaction=search';
@@ -2321,7 +2346,7 @@
           var postdata = 'q=' + encodeURIComponent(query);
           network.clear();
           network.timeout(10000);
-          network["native"](proxyUrl(url), function (str) {
+          cachedText(proxyUrl(url), function (str) {
             str = (str || '').replace(/\n/g, '');
             if (checkErrorForm(str) === 'retry') {
               url = embed + 'engine/ajax/search.php';
@@ -2396,7 +2421,7 @@
         url = component.fixLink(url, ref);
         network.clear();
         network.timeout(10000);
-        network["native"](proxyUrl(url), function (str) {
+        cachedText(proxyUrl(url), function (str) {
           if (checkErrorForm(str) === 'retry') {
             url = url.replace(/^https?:\/\/[^\/]+/i, host);
             getPage(url);
@@ -2632,7 +2657,8 @@
             link = component.fixLinkProtocol(link, prefer_http, 'full');
 
             var file;
-            if (useSelfHealProxy) {
+            // Видео идёт через Vercel, только если это включено в настройках
+            if (useSelfHealProxy && Lampa.Storage.field('online_mod_rezka2_video_proxy') === true) {
               var meta = buildVercelMeta(item.label, media);
               if (/\.m3u8/i.test(link)) {
                 file = customProxy + '/api/hls/playlist.m3u8?url=' + encodeURIComponent(link) + '&' + meta;
@@ -15256,6 +15282,7 @@
       Lampa.Params.trigger('online_mod_av1_support', true);
       Lampa.Params.trigger('online_mod_save_last_balanser', false);
       Lampa.Params.trigger('online_mod_rezka2_fix_stream', false);
+      Lampa.Params.trigger('online_mod_rezka2_video_proxy', false);
       Lampa.Params.select('online_mod_kinobase_mirror', '', '');
       Lampa.Params.select('online_mod_kinobase_cookie', '', '');
       Lampa.Params.select('online_mod_rezka2_mirror', '', '');
@@ -15596,6 +15623,13 @@
           be: 'Запоўніць кукі для HDrezka',
           en: 'Fill cookie for HDrezka',
           zh: '为HDrezka填充Cookie'
+        },
+        online_mod_rezka2_video_proxy: {
+          ru: 'HDrezka: видео через Vercel-прокси',
+          uk: 'HDrezka: відео через Vercel-проксі',
+          be: 'HDrezka: відэа праз Vercel-проксі',
+          en: 'HDrezka: video through Vercel proxy',
+          zh: 'HDrezka: 通过 Vercel 代理播放视频'
         },
         online_mod_rezka2_fix_stream: {
           ru: 'Фикс видеопотока для HDrezka',
@@ -17044,6 +17078,7 @@
 
       {
         template += "\n        <div class=\"settings-param selector\" data-name=\"online_mod_rezka2_fix_stream\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">#{online_mod_rezka2_fix_stream}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>";
+        template += "\n        <div class=\"settings-param selector\" data-name=\"online_mod_rezka2_video_proxy\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">#{online_mod_rezka2_video_proxy}</div>\n            <div class=\"settings-param__value\"></div>\n        </div>";
       }
 
       if (Utils.isDebug()) {
